@@ -28,7 +28,7 @@ const deps = [
 ]
 
 test('the update prompt orders the work as a careful person would', () => {
-  const p = updatePrompt(deps)
+  const p = updatePrompt({ deps })
   assert.ok(p.length <= PROMPT_MAX)
   const at = (s: string) => p.indexOf(s)
   assert.ok(at('known vulnerabilities') < at('Patch updates'), 'vulnerabilities first')
@@ -43,7 +43,7 @@ test('the update prompt orders the work as a careful person would', () => {
 
 test('a list too long for a terminal message keeps the rules and points at npm outdated', () => {
   const many = Array.from({ length: 300 }, (_, i) => dep(`pkg-with-a-long-name-${i}`, '1.0.0', { minor: '1.1.0' }))
-  const p = updatePrompt(many)
+  const p = updatePrompt({ deps: many })
   assert.ok(p.length <= PROMPT_MAX)
   assert.match(p, /There are 300 updates/)
   assert.match(p, /npm outdated/)

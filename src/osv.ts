@@ -17,12 +17,13 @@ type OsvVuln = {
 const versionsOf = (d: Dep) => [...new Set([d.installed, ...Object.values(d.suggestions)].filter((v): v is string => !!v && /^\d+\.\d+\.\d+/.test(v)))]
 
 /** Fills `vulns` on each dependency; leaves them empty when OSV cannot be reached. */
-export async function addVulnerabilities(deps: Dep[], signal: AbortSignal, get: Fetch = fetch as unknown as Fetch): Promise<void> {
+/** `ecosystem` is OSV's name: npm, Pub, crates.io, Packagist. */
+export async function addVulnerabilities(deps: Dep[], signal: AbortSignal, get: Fetch = fetch as unknown as Fetch, ecosystem = 'npm'): Promise<void> {
   const queries = deps.flatMap((d) => versionsOf(d).map((version) => ({ dep: d, version })))
   if (!queries.length) return
   const res = await get(`${OSV}/querybatch`, {
     method: 'POST',
-    body: JSON.stringify({ queries: queries.map((q) => ({ package: { name: q.dep.name, ecosystem: 'npm' }, version: q.version })) }),
+    body: JSON.stringify({ queries: queries.map((q) => ({ package: { name: q.dep.name, ecosystem }, version: q.version })) }),
     signal
   })
   if (!res.ok) return

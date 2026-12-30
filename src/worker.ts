@@ -3,15 +3,12 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { updatePrompt, PROMPT_MAX } from './agent'
+import { detect, npm, UPDATABLE, type Ecosystem, type Info } from './ecosystems'
 import { addVulnerabilities } from './osv'
 import type { Bump, Changelog, Dep, Release, Report, Status, Update } from './protocol'
 
-const SECTIONS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
-const REGISTRY = 'https://registry.npmjs.org/'
-const UPDATABLE = /^[\^~]?\d+(\.\d+){0,2}$/
-
-export type Info = { latest: string | null; versions: string[]; peers: Record<string, Record<string, string>> }
-export type Lookup = (name: string, signal: AbortSignal) => Promise<Info | null>
+export { rewrite, type Info } from './ecosystems'
+export type Lookup = (name: string, signal: AbortSignal, eco: Ecosystem) => Promise<Info | null>
 
 /** First x.y.z in a range such as `^1.2.3` or `>=1.2`; null for tags, git, file: and the like. */
 export function baseVersion(spec: string): number[] | null {
@@ -40,11 +37,6 @@ export function suggest(spec: string, info: Info | null): Pick<Dep, 'suggestions
   return { suggestions, status }
 }
 
-/** `^1.2.3` + `2.0.0` → `^2.0.0`. */
-export function rewrite(spec: string, version: string): string {
-  return (/^[\^~]?/.exec(spec)?.[0] ?? '') + version
-}
-
 /** `git+https://github.com/o/r.git` (or `github:o/r`, `o/r`) → `o/r`; null when not on GitHub. */
 export function githubRepo(repository: unknown): string | null {
   const url = typeof repository === 'string' ? repository : (repository as { url?: string } | null)?.url
@@ -55,12 +47,12 @@ export function githubRepo(repository: unknown): string | null {
 
 type GhRelease = { tag_name: string; html_url: string; body: string | null; published_at: string | null; draft: boolean; prerelease: boolean }
 
-/** Releases with from < version <= to; in a monorepo only the tags naming this package. */
+/** Releases with from < version <= to; in a monorepo only the tags naming this package (`a@1.0.0`, `a-v1.0.0`). */
 export function pickReleases(name: string, from: string, to: string, all: GhRelease[]): Release[] {
   const lo = baseVersion(from)
   const hi = baseVersion(to)
   if (!lo || !hi) return []
-  const own = all.filter((r) => r.tag_name.startsWith(`${name}@`))
+  const own = all.filter((r) => r.tag_name.startsWith(`${name}@`) || r.tag_name.startsWith(`${name}-v`))
   return (own.length ? own : all)
     .filter((r) => !r.draft && !r.prerelease)
     .flatMap((r) => {
@@ -109,10 +101,9 @@ export function ownSections(releases: Release[], from: string): Release[] {
 }
 
 // shortcut: unauthenticated GitHub API (60 requests/hour) and only the newest 100 releases; add a token setting if that runs out.
-export async function changelog(name: string, from: string, to: string, signal: AbortSignal): Promise<Changelog> {
-  const meta = await fetch(`${REGISTRY}${name.replace('/', '%2f')}/latest`, { signal })
-  const repository = meta.ok ? ((await meta.json()) as { repository?: unknown }).repository : null
-  const repo = githubRepo(repository)
+export async function changelog(name: string, from: string, to: string, signal: AbortSignal, eco: Ecosystem = npm): Promise<Changelog> {
+  const { url, directory: dir } = await eco.repo(name, signal).catch(() => ({ url: null, directory: null }))
+  const repo = githubRepo(url)
   if (!repo) return { repo: null, releases: [], note: 'This package does not link a GitHub repository.' }
   const page = `https://github.com/${repo}`
   const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
@@ -123,7 +114,6 @@ export async function changelog(name: string, from: string, to: string, signal: 
   if (releases.some((r) => r.body)) return { repo: page, releases }
 
   // No release notes: many packages keep them only in CHANGELOG.md (in a monorepo, beside the package).
-  const dir = (repository as { directory?: string } | null)?.directory
   const raw = await fetch(`https://raw.githubusercontent.com/${repo}/HEAD/${dir ? `${dir}/` : ''}CHANGELOG.md`, { signal })
   const sections = raw.ok ? sectionsInRange(await raw.text(), from, to) : ''
   if (sections) return { repo: page, releases: [], changelog: sections }
@@ -136,8 +126,8 @@ export async function changelog(name: string, from: string, to: string, signal: 
 }
 
 /** The changelog as one Markdown document to read in an editor tab. */
-export function toMarkdown(name: string, from: string, to: string, log: Changelog): string {
-  const links = [`[npm](https://www.npmjs.com/package/${name})`, log.repo ? `[repository](${log.repo})` : null].filter(Boolean)
+export function toMarkdown(name: string, from: string, to: string, log: Changelog, eco: Ecosystem = npm): string {
+  const links = [`[${eco.registry}](${eco.page(name)})`, log.repo ? `[repository](${log.repo})` : null].filter(Boolean)
   const parts = [`# ${name}: ${from} → ${to}`, links.join(' · ')]
   for (const r of log.releases) {
     const date = r.publishedAt ? ` · ${new Date(r.publishedAt).toISOString().slice(0, 10)}` : ''
@@ -148,45 +138,22 @@ export function toMarkdown(name: string, from: string, to: string, log: Changelo
   return parts.join('\n\n') + '\n'
 }
 
-/** Workspace-relative path for a changelog: node_modules/.cache is ignored by Git and by most tools. */
-export function changelogPath(name: string, from: string, to: string): string {
-  return `node_modules/.cache/versionlens/${name.replace(/^@/, '').replace(/\//g, '__')}-${from}-${to}.md`
+/** Workspace-relative path for a changelog, in a folder Git and most tools ignore (node_modules/.cache, .dart_tool…). */
+export function changelogPath(name: string, from: string, to: string, eco: Ecosystem = npm): string {
+  return `${eco.cacheDir}/${name.replace(/^@/, '').replace(/\//g, '__')}-${from}-${to}.md`
 }
 
-// shortcut: always asks the public npm registry, ignoring .npmrc scopes and auth; read .npmrc when private packages matter.
-async function npmLookup(name: string, signal: AbortSignal): Promise<Info | null> {
-  const res = await fetch(REGISTRY + name.replace('/', '%2f'), {
-    headers: { accept: 'application/vnd.npm.install-v1+json' },
-    signal
-  })
-  if (!res.ok) return null
-  const body = (await res.json()) as {
-    'dist-tags'?: { latest?: string }
-    versions?: Record<string, { peerDependencies?: Record<string, string> }>
-  }
-  const versions = body.versions ?? {}
-  const peers = Object.fromEntries(Object.entries(versions).map(([v, m]) => [v, m.peerDependencies ?? {}]))
-  return { latest: body['dist-tags']?.latest ?? null, versions: Object.keys(versions), peers }
+/** The ecosystem of the workspace's dependency file; throws when it has none Version Lens reads. */
+export async function ecosystemOf(dir: string): Promise<Ecosystem> {
+  const eco = await detect(dir)
+  if (!eco) throw new Error('No package.json, pubspec.yaml, Cargo.toml or composer.json at the workspace root.')
+  return eco
 }
 
-/** The version npm installed, or null when the package is not in node_modules. */
-async function installedVersion(dir: string, name: string): Promise<string | null> {
-  try {
-    return (JSON.parse(await readFile(join(dir, 'node_modules', name, 'package.json'), 'utf8')) as { version?: string }).version ?? null
-  } catch {
-    return null
-  }
-}
-
-async function readPkg(dir: string): Promise<{ text: string; pkg: Record<string, any> }> {
-  const text = await readFile(join(dir, 'package.json'), 'utf8')
-  return { text, pkg: JSON.parse(text) }
-}
-
-export async function check(dir: string, signal: AbortSignal, lookup: Lookup, osv?: Parameters<typeof addVulnerabilities>[2]): Promise<Report> {
-  const { pkg } = await readPkg(dir)
-  const deps: Dep[] = SECTIONS.flatMap((section) =>
-    Object.entries((pkg[section] ?? {}) as Record<string, string>).map(([name, current]) => ({
+export async function check(dir: string, signal: AbortSignal, lookup: Lookup, osv?: Parameters<typeof addVulnerabilities>[2], eco?: Ecosystem): Promise<Report> {
+  eco ??= await ecosystemOf(dir)
+  const text = await readFile(join(dir, eco.manifest), 'utf8')
+  const deps: Dep[] = eco.read(text).map(({ section, name, current }) => ({
       name,
       section,
       current,
@@ -198,16 +165,16 @@ export async function check(dir: string, signal: AbortSignal, lookup: Lookup, os
       peers: {},
       vulns: {}
     }))
-  )
+  const lock = await eco.installed(dir, deps.map((d) => d.name)).catch(() => new Map<string, string>())
   const names = new Set(deps.map((d) => d.name))
   let next = 0
   const workers = Array.from({ length: 8 }, async () => {
     while (next < deps.length) {
       const dep = deps[next++]
       const floor = baseVersion(dep.current)
-      dep.installed = (await installedVersion(dir, dep.name)) ?? (floor && UPDATABLE.test(dep.current) ? floor.join('.') : null)
+      dep.installed = lock.get(dep.name) ?? (floor && UPDATABLE.test(dep.current) ? floor.join('.') : null)
       if (!floor) continue
-      const info = await lookup(dep.name, signal).catch(() => null)
+      const info = await lookup(dep.name, signal, eco).catch(() => null)
       dep.latest = info?.latest ?? null
       Object.assign(dep, suggest(dep.current, info))
       // Only the versions the panel compares, and only peers this package.json has: keeps answers small.
@@ -219,20 +186,15 @@ export async function check(dir: string, signal: AbortSignal, lookup: Lookup, os
     }
   })
   await Promise.all(workers)
-  await addVulnerabilities(deps, signal, osv).catch(() => {})
-  return { path: dir, deps }
+  await addVulnerabilities(deps, signal, osv, eco.osv).catch(() => {})
+  return { path: dir, deps, manifest: eco.manifest, registry: eco.registry, install: eco.install(text), outdated: eco.outdated(text) }
 }
 
-/** Rewrites package.json keeping its indent and trailing newline; skips ranges it cannot rewrite. */
+/** Rewrites the dependency file in place; skips ranges it cannot rewrite. */
 export async function apply(dir: string, updates: Update[]): Promise<void> {
-  const { text, pkg } = await readPkg(dir)
-  for (const u of updates) {
-    const spec = pkg[u.section]?.[u.name]
-    if (typeof spec !== 'string' || !UPDATABLE.test(spec) || !baseVersion(u.version)) continue
-    pkg[u.section][u.name] = rewrite(spec, u.version)
-  }
-  const indent = /^[ \t]+(?=")/m.exec(text)?.[0] ?? 2
-  await writeFile(join(dir, 'package.json'), JSON.stringify(pkg, null, indent) + (text.endsWith('\n') ? '\n' : ''))
+  const eco = await ecosystemOf(dir)
+  const file = join(dir, eco.manifest)
+  await writeFile(file, eco.write(await readFile(file, 'utf8'), updates))
 }
 
 /**
@@ -279,15 +241,15 @@ export function statusOf(r: Report) {
   }
 }
 
-/** Calls `onChange` a second after package.json or a lockfile changes, outside node_modules. */
+/** Calls `onChange` a second after a dependency file or a lockfile changes, outside build folders. */
 export function follow(root: string, onChange: () => void, delayMs = 1000): () => void {
-  const files = /(^|[\\/])(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/
+  const files = /(^|[\\/])(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pubspec\.(yaml|lock)|Cargo\.(toml|lock)|composer\.(json|lock))$/
   let timer: ReturnType<typeof setTimeout> | null = null
   let watcher: FSWatcher | null = null
   try {
     watcher = watch(root, { recursive: true }, (_, name) => {
       const n = name?.toString()
-      if (!n || !files.test(n) || /(^|[\\/])(node_modules|\.git)([\\/]|$)/.test(n)) return
+      if (!n || !files.test(n) || /(^|[\\/])(node_modules|\.git|\.dart_tool|build|target|vendor)([\\/]|$)/.test(n)) return
       if (timer) clearTimeout(timer)
       timer = setTimeout(onChange, delayMs)
     })
@@ -310,9 +272,10 @@ export function deactivate() {
 export default function activate(orca: OrcaWorkerApi): void {
   // Cached for the worker's life so an update does not ask npm again; Refresh clears it.
   const cache = new Map<string, Promise<Info | null>>()
-  const cached: Lookup = (name, signal) => {
-    if (!cache.has(name)) cache.set(name, npmLookup(name, signal).catch(() => (cache.delete(name), null)))
-    return cache.get(name)!
+  const cached: Lookup = (name, signal, eco) => {
+    const key = `${eco.registry}:${name}`
+    if (!cache.has(key)) cache.set(key, eco.lookup(name, signal).catch(() => (cache.delete(key), null)))
+    return cache.get(key)!
   }
 
   async function workspace(): Promise<{ id: string; path: string } | Report> {
@@ -332,7 +295,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       await before?.(ws.path)
       return publish(await check(ws.path, signal, cached))
     } catch (e) {
-      return publish({ path: ws.path, deps: [], error: `package.json: ${(e as Error).message}` })
+      return publish({ path: ws.path, deps: [], error: (e as Error).message })
     }
   }
 
@@ -383,7 +346,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!report.deps.some((d) => d.status === 'major' || d.status === 'minor' || d.status === 'patch')) {
       throw Object.assign(new Error('Everything is up to date.'), { code: 'invalid' })
     }
-    return { id: ws.id, prompt: updatePrompt(report.deps).slice(0, PROMPT_MAX) }
+    return { id: ws.id, prompt: updatePrompt(report).slice(0, PROMPT_MAX) }
   }
 
   orca.panels.handle('deps.agentPrompt', async (_input, { signal }) => ({ prompt: (await promptFor(signal)).prompt }))
@@ -404,12 +367,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('deps.openChangelog', async ({ name, from, to }, { signal }) => {
     const ws = await workspace()
     if (!('id' in ws)) throw Object.assign(new Error(ws.error), { code: 'unavailable' })
-    const rel = changelogPath(name, from, to)
+    const eco = await ecosystemOf(ws.path)
+    const rel = changelogPath(name, from, to, eco)
     const file = join(ws.path, rel)
     await mkdir(dirname(file), { recursive: true })
     // shortcut: editor.open has no read-only flag, so the file is read-only on disk (0444) and a save fails; switch to the flag if Orca adds one.
     await rm(file, { force: true })
-    await writeFile(file, toMarkdown(name, from, to, await changelog(name, from, to, signal)), { mode: 0o444 })
+    await writeFile(file, toMarkdown(name, from, to, await changelog(name, from, to, signal, eco), eco), { mode: 0o444 })
     await orca.host.call('editor.open', { workspaceId: ws.id, path: rel })
     return { path: rel }
   })

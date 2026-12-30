@@ -44,6 +44,11 @@ const LABEL: Record<Filter, string> = { all: 'All', major: 'Major', minor: 'Mino
 const SECTION_LABEL: Record<string, string> = {
   dependencies: 'Dependencies',
   devDependencies: 'Dev dependencies',
+  dev_dependencies: 'Dev dependencies',
+  'dev-dependencies': 'Dev dependencies',
+  'build-dependencies': 'Build dependencies',
+  require: 'Dependencies',
+  'require-dev': 'Dev dependencies',
   peerDependencies: 'Peer dependencies',
   optionalDependencies: 'Optional dependencies'
 }
@@ -99,13 +104,15 @@ async function showPrompt(): Promise<void> {
   }
 }
 
+const manifestOf = () => read(report)?.manifest ?? 'package.json'
+const registryOf = () => read(report)?.registry ?? 'npm'
+
 function apply(updates: Update[]): Promise<void> {
   if (updates.length === 0) return Promise.resolve()
   const what = updates.length === 1 ? `${updates[0].name} → ${updates[0].version}` : `${updates.length} packages`
-  return call(
-    () => plugin.request('deps.update', { updates }, { timeoutMs: 120000 }),
-    `Updated ${what} in package.json. Run your package manager's install to apply it.`
-  )
+  const r = read(report)
+  const then = r?.install ? `Run \`${r.install}\` to apply it.` : "Run your package manager's install to apply it."
+  return call(() => plugin.request('deps.update', { updates }, { timeoutMs: 120000 }), `Updated ${what} in ${manifestOf()}. ${then}`)
 }
 
 async function openChangelog(d: Dep, to: string): Promise<void> {
@@ -282,7 +289,7 @@ function DepCard({ dep, to, disabled, loading, item }: { dep: Dep; to: Target; d
       // Never disabled: a disabled button shows no tooltip, so the press explains instead.
       <IconButton
         icon="upload"
-        label={dep.updatable ? `Update ${dep.name} to ${to.version}` : `${dep.current} cannot be rewritten here; edit package.json by hand`}
+        label={dep.updatable ? `Update ${dep.name} to ${to.version}` : `${dep.current} cannot be rewritten here; edit ${manifestOf()} by hand`}
         variant="solid"
         tone="accent"
         size="sm"
@@ -290,7 +297,7 @@ function DepCard({ dep, to, disabled, loading, item }: { dep: Dep; to: Target; d
         onPress={() =>
           dep.updatable
             ? apply([{ section: dep.section, name: dep.name, version: to.version }])
-            : set(failure, { text: `${dep.name}: ${dep.current} is not a plain version range, so Version Lens leaves it alone. Edit package.json by hand.`, tone: 'warning' })
+            : set(failure, { text: `${dep.name}: ${dep.current} is not a plain version range, so Version Lens leaves it alone. Edit ${manifestOf()} by hand.`, tone: 'warning' })
         }
       />
     ]
@@ -400,7 +407,7 @@ export default function Panel() {
         <Stack gap="none">
           <Heading>Versions</Heading>
           <Text muted size="sm" truncate>
-            {r?.path ? `${r.path.split('/').slice(-2).join('/')} · package.json` : 'package.json'}
+            {r?.path ? `${r.path.split('/').slice(-2).join('/')} · ${manifestOf()}` : manifestOf()}
           </Text>
         </Stack>
         <Row gap="none">
@@ -414,7 +421,7 @@ export default function Panel() {
               onPress={() => update(confirmingAgent, (v) => !v)}
             />
           ) : null}
-          <IconButton icon="refresh" label="Refresh" tooltip="Check npm again" variant="ghost" disabled={working} onPress={() => refresh(true)} />
+          <IconButton icon="refresh" label="Refresh" tooltip={`Check ${registryOf()} again`} variant="ghost" disabled={working} onPress={() => refresh(true)} />
         </Row>
       </Row>
       {read(confirmingAgent) ? (
@@ -485,7 +492,7 @@ export default function Panel() {
           </Row>
         </Callout>
       ) : null}
-      {working && !r ? <Spinner label="Checking npm" /> : null}
+      {working && !r ? <Spinner label={`Checking ${registryOf()}`} /> : null}
       {r && !r.error ? (
         <Stack gap="sm">
           <Row justify="between">
@@ -493,7 +500,7 @@ export default function Panel() {
             <Row gap="xs">
               {stuck.length ? FlagButton(stuckFlag) : null}
               <Text muted size="xs">
-                {working ? 'Checking npm…' : `✓ ${upToDate} up to date`}
+                {working ? `Checking ${registryOf()}…` : `✓ ${upToDate} up to date`}
               </Text>
             </Row>
           </Row>

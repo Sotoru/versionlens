@@ -22,7 +22,19 @@ export type Dep = {
 
 export type Vuln = { id: string; summary: string; severity: string | null; url: string }
 
-export type Report = { path: string | null; deps: Dep[]; error?: string }
+export type Report = {
+  path: string | null
+  deps: Dep[]
+  error?: string
+  /** `package.json`, `pubspec.yaml`, `Cargo.toml`, `composer.json`. */
+  manifest?: string
+  /** `npm`, `pub.dev`, `crates.io`, `Packagist`. */
+  registry?: string
+  /** The command that applies an edit (`flutter pub get`); none for npm, whose tool varies. */
+  install?: string | null
+  /** The command that lists outdated dependencies. */
+  outdated?: string
+}
 
 export type Update = { section: string; name: string; version: string }
 
@@ -41,13 +53,13 @@ export type Changelog = {
 
 declare module 'orca' {
   interface PluginPanelEvents {
-    /** A check the worker ran by itself: package.json changed, the workspace changed, or the hourly look at npm. */
+    /** A check the worker ran by itself: the dependency file changed, the workspace changed, or the hourly look at npm. */
     'deps.updated': Report
   }
   interface PluginRequests {
-    /** Reads the focused workspace's package.json and looks up each dependency on npm. */
+    /** Reads the focused workspace's dependency file and looks up each dependency on its registry. */
     'deps.check': { input: { fresh?: boolean }; output: Report }
-    /** Rewrites the given dependencies in package.json, keeping each range's ^ or ~. */
+    /** Rewrites the given dependencies in the dependency file, keeping each range's ^ or ~. */
     'deps.update': { input: { updates: Update[] }; output: Report }
     /** Writes the changelog between two versions to a Markdown file and opens it in an editor tab. */
     'deps.openChangelog': { input: { name: string; from: string; to: string }; output: { path: string } }

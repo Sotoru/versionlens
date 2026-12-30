@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
-  "id": "versionlens",
+  "id": "orca-versionlens",
   "name": "Version Lens",
-  "version": "0.2.0",
-  "description": "See newer npm versions for every package.json dependency, update them in place, read changelogs, and catch peer conflicts and known vulnerabilities.",
+  "version": "0.3.0",
+  "description": "See newer versions for every dependency in package.json, pubspec.yaml (Flutter/Dart), Cargo.toml or composer.json, update them in place, read changelogs, and catch peer conflicts and known vulnerabilities.",
   "engines": {
     "orca": ">=1.4.259"
   },
