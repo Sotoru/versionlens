@@ -31,7 +31,7 @@ lockfile changes, and once an hour for new releases.
 ## Install
 
 ```sh
-orca plugin install Sotoru/orca-versionlens
+orca plugin install Sotoru/versionlens
 ```
 
 Orca asks you to approve it first. It needs:

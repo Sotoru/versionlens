@@ -187,7 +187,7 @@ export const pub: Ecosystem = {
 }
 
 // crates.io refuses requests without a User-Agent.
-const CRATES = { 'user-agent': 'versionlens-orca-plugin (https://github.com/Sotoru/orca-versionlens)' }
+const CRATES = { 'user-agent': 'versionlens-orca-plugin (https://github.com/Sotoru/versionlens)' }
 type Crate = { crate?: { max_stable_version?: string; repository?: string }; versions?: { num: string; yanked: boolean }[] }
 
 export const cargo: Ecosystem = {
