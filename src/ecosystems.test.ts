@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { cargo, composer, detect, pub, readCargo, readPubspec } from './ecosystems'
+import { cargo, composer, detect, locate, pub, readCargo, readPubspec } from './ecosystems'
 import { check } from './worker'
 
 const PUBSPEC = `name: app
@@ -83,4 +83,18 @@ test('checks a Flutter project against its pubspec.lock', async () => {
   const http = r.deps.find((d) => d.name === 'http')!
   assert.deepEqual([http.installed, http.status, http.suggestions.minor], ['1.2.2', 'minor', '1.7.0'])
   assert.equal(await readFile(join(dir, 'pubspec.yaml'), 'utf8'), PUBSPEC)
+})
+
+test('finds the dependency file in the shallowest subfolder, skipping node_modules and dot folders', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vl-sub-'))
+  for (const d of ['node_modules/x', '.cache', 'apps/web', 'a/b/c/d']) await mkdir(join(root, d), { recursive: true })
+  await writeFile(join(root, 'node_modules/x/package.json'), '{}')
+  await writeFile(join(root, '.cache/package.json'), '{}')
+  await writeFile(join(root, 'a/b/c/d/Cargo.toml'), '')
+  assert.equal(await locate(root), null, 'skips node_modules and dot folders, stops three levels down')
+  await writeFile(join(root, 'apps/web/package.json'), '{}')
+  const found = await locate(root)
+  assert.deepEqual([found?.dir, found?.eco.manifest], [join(root, 'apps/web'), 'package.json'])
+  await writeFile(join(root, 'package.json'), '{}')
+  assert.equal((await locate(root))?.dir, root, 'the root wins')
 })

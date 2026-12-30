@@ -1,6 +1,6 @@
 // One entry per dependency file Version Lens reads: how to list its dependencies, rewrite them,
 // find what is installed, and ask its registry for versions.
-import { access, readFile } from 'node:fs/promises'
+import { access, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Update } from './protocol'
 
@@ -250,6 +250,28 @@ export const ECOSYSTEMS = [npm, pub, cargo, composer]
 export async function detect(dir: string): Promise<Ecosystem | null> {
   for (const eco of ECOSYSTEMS) {
     if (await access(join(dir, eco.manifest)).then(() => true, () => false)) return eco
+  }
+  return null
+}
+
+const SKIP = /^(node_modules|vendor|target|build|dist|out|coverage)$|^\./
+
+// ponytail: the shallowest folder with a manifest wins, the root first, then subfolders by name up to
+// `depth` levels; a monorepo with several apps shows only the first. Add a picker when that matters.
+/** The folder of the workspace's dependency file: the root, else the shallowest subfolder that has one. */
+export async function locate(root: string, depth = 3): Promise<{ dir: string; eco: Ecosystem } | null> {
+  let level = [root]
+  for (let d = 0; d <= depth && level.length; d++) {
+    for (const dir of level) {
+      const eco = await detect(dir)
+      if (eco) return { dir, eco }
+    }
+    const next: string[] = []
+    for (const dir of level) {
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+      for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) if (e.isDirectory() && !SKIP.test(e.name)) next.push(join(dir, e.name))
+    }
+    level = next
   }
   return null
 }

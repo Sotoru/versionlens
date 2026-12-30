@@ -55,12 +55,13 @@ else leaves your machine.
 
 - Public registries only: `.npmrc` scopes, private pub servers and alternative Cargo registries are not read.
 - One file per workspace: the first of `package.json`, `pubspec.yaml`, `Cargo.toml`, `composer.json`
-  found at the root.
+  found at the root, else in the shallowest subfolder that has one (up to three levels down, skipping
+  `node_modules`, `vendor`, `target`, `build`, `dist`, `out`, `coverage` and dot folders).
 - `pubspec.yaml`: only `name: version` lines; `hosted:`, `git:`, `path:` and `sdk:` entries are skipped.
 - `Cargo.toml`: `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]` only; no
   `[dependencies.x]` tables, target-specific sections, renamed or workspace dependencies.
 - Local workspaces only: a workspace on an SSH host is not read.
-- The file at the workspace root only, not monorepo packages below it.
+- In a monorepo, only the first package found, not every package.
 - GitHub allows 60 unauthenticated requests an hour; each changelog opened uses up to two.
 - Changelog files are written read-only to a Git-ignored folder: `node_modules/.cache/versionlens/`,
   `.dart_tool/versionlens/`, `target/versionlens/` or `vendor/versionlens/`.

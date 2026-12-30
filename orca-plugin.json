@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "orca-versionlens",
   "name": "Version Lens",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "See newer versions for every dependency in package.json, pubspec.yaml (Flutter/Dart), Cargo.toml or composer.json, update them in place, read changelogs, and catch peer conflicts and known vulnerabilities.",
   "icon": "assets/icon.png",
   "cover": { "path": "assets/cover.png", "alt": "Version Lens icon and its sidebar panel on the blue brand background" },

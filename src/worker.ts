@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { updatePrompt, PROMPT_MAX } from './agent'
-import { detect, npm, UPDATABLE, type Ecosystem, type Info } from './ecosystems'
+import { detect, locate, npm, UPDATABLE, type Ecosystem, type Info } from './ecosystems'
 import { addVulnerabilities } from './osv'
 import type { Bump, Changelog, Dep, Release, Report, Status, Update } from './protocol'
 
@@ -146,7 +146,7 @@ export function changelogPath(name: string, from: string, to: string, eco: Ecosy
 /** The ecosystem of the workspace's dependency file; throws when it has none Version Lens reads. */
 export async function ecosystemOf(dir: string): Promise<Ecosystem> {
   const eco = await detect(dir)
-  if (!eco) throw new Error('No package.json, pubspec.yaml, Cargo.toml or composer.json at the workspace root.')
+  if (!eco) throw new Error('No package.json, pubspec.yaml, Cargo.toml or composer.json in the workspace or its subfolders.')
   return eco
 }
 
@@ -286,14 +286,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     // shortcut: reads the path on the Orca host, so SSH workspaces fail; use terminal.create + cat for remote hosts.
     return ws ? { id: ws.id, path: ws.path } : { path: null, deps: [], error: 'Workspace not found.' }
   }
+  /** The folder whose dependency file Version Lens reads: the workspace root or a subfolder. */
+  const projectOf = async (root: string) => (await locate(root))?.dir ?? root
 
   async function run(signal: AbortSignal, before?: (dir: string) => Promise<void>): Promise<Report> {
     const ws = await workspace()
     if (!('id' in ws)) return publish(ws)
     track(ws.path)
     try {
-      await before?.(ws.path)
-      return publish(await check(ws.path, signal, cached))
+      const dir = await projectOf(ws.path)
+      await before?.(dir)
+      return publish(await check(dir, signal, cached))
     } catch (e) {
       return publish({ path: ws.path, deps: [], error: (e as Error).message })
     }
@@ -342,7 +345,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function promptFor(signal: AbortSignal): Promise<{ id: string; prompt: string }> {
     const ws = await workspace()
     if (!('id' in ws)) throw Object.assign(new Error(ws.error), { code: 'unavailable' })
-    const report = await check(ws.path, signal, cached)
+    const report = await check(await projectOf(ws.path), signal, cached)
     if (!report.deps.some((d) => d.status === 'major' || d.status === 'minor' || d.status === 'patch')) {
       throw Object.assign(new Error('Everything is up to date.'), { code: 'invalid' })
     }
@@ -367,7 +370,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('deps.openChangelog', async ({ name, from, to }, { signal }) => {
     const ws = await workspace()
     if (!('id' in ws)) throw Object.assign(new Error(ws.error), { code: 'unavailable' })
-    const eco = await ecosystemOf(ws.path)
+    const eco = await ecosystemOf(await projectOf(ws.path))
     const rel = changelogPath(name, from, to, eco)
     const file = join(ws.path, rel)
     await mkdir(dirname(file), { recursive: true })
