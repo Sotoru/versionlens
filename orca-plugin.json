@@ -2,13 +2,12 @@
   "manifestVersion": 2,
   "id": "versionlens",
   "name": "Version Lens",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "See newer versions for every dependency in package.json, pubspec.yaml (Flutter/Dart), Cargo.toml or composer.json, update them in place, read changelogs, and catch peer conflicts and known vulnerabilities.",
   "icon": "assets/icon.png",
-  "cover": { "path": "assets/cover.png", "alt": "Version Lens icon and its sidebar panel on the blue brand background" },
+  "cover": { "path": "assets/cover.png", "alt": "Version Lens project card: the name split on a dark band over brand blue, a short line and the plugin icon" },
   "screenshots": [
-    { "path": "assets/screenshot-light.png", "alt": "Version Lens panel in light theme" },
-    { "path": "assets/screenshot-dark.png", "alt": "Version Lens panel in dark theme" }
+    { "path": "assets/screenshot.png", "alt": "Version Lens sidebar panel in Orca's dark theme, with what it shows" }
   ],
   "engines": {
     "orca": ">=1.4.259"
